@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ATL self audit</title>
+<style>
+  :root { --ink:#1f2933; --muted:#4b5563; --line:#cbd2d9; --accent:#1d4e89; --accent-dark:#143a69; --soft:#eef3f9; --good:#1b6e3c; --warn:#8a4b00; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:16px; font-family: Arial, Helvetica, sans-serif; color:var(--ink); background:#fff; line-height:1.5; font-size:16px; }
+  h1 { font-size:1.25rem; margin:0 0 4px; }
+  h2 { font-size:1.1rem; margin:0 0 8px; }
+  p { margin:0 0 10px; }
+  .muted { color:var(--muted); }
+  .bar-wrap { background:#e5e9ee; border-radius:6px; height:10px; margin:8px 0 16px; overflow:hidden; }
+  .bar-fill { background:var(--accent); height:100%; width:0; transition:width .2s; }
+  .cat { display:inline-block; background:var(--soft); color:var(--accent-dark); border-radius:12px; padding:2px 10px; font-size:.85rem; font-weight:bold; margin-bottom:8px; }
+  .stmt { font-size:1.1rem; margin-bottom:12px; }
+  .opts button { display:block; width:100%; text-align:left; margin:0 0 8px; padding:12px 14px; font-size:1rem; border:2px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); cursor:pointer; }
+  .opts button:hover, .opts button:focus { border-color:var(--accent); outline:none; }
+  .opts button.picked { border-color:var(--accent); background:var(--soft); font-weight:bold; }
+  .opts button[disabled] { cursor:default; }
+  .comment { margin:12px 0; padding:10px 14px; border-left:5px solid var(--accent); background:var(--soft); }
+  .nav { margin-top:12px; display:flex; gap:10px; flex-wrap:wrap; }
+  .btn { padding:10px 18px; font-size:1rem; border-radius:8px; border:2px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer; }
+  .btn:hover, .btn:focus { background:var(--accent-dark); border-color:var(--accent-dark); outline:none; }
+  .btn.alt { background:#fff; color:var(--accent); }
+  .btn.alt:hover, .btn.alt:focus { background:var(--soft); }
+  .row { margin:0 0 18px; }
+  .row-head { display:flex; justify-content:space-between; align-items:baseline; gap:10px; flex-wrap:wrap; }
+  .score { font-weight:bold; }
+  .track { background:#e5e9ee; border-radius:6px; height:22px; overflow:hidden; margin:4px 0; }
+  .fill { height:100%; background:var(--accent); }
+  .tag { display:inline-block; font-size:.85rem; font-weight:bold; padding:1px 8px; border-radius:10px; margin-left:6px; }
+  .tag.top { background:#e3f4e9; color:var(--good); }
+  .tag.low { background:#fdeed9; color:var(--warn); }
+  .tip { margin:2px 0 0; color:var(--muted); font-size:.95rem; }
+  .answers { margin-top:18px; border-top:1px solid var(--line); padding-top:12px; }
+  .answers li { margin-bottom:6px; }
+  .hidden { display:none; }
+  .note { font-size:.9rem; color:var(--muted); }
+</style>
+</head>
+<body>
+<main id="app" aria-live="polite"></main>
+<script>
+(function () {
+  "use strict";
+  var KEY = "pamoja_atl_audit_v1";
+  var CATS = ["Thinking", "Research", "Communication", "Social", "Self management"];
+  var TIPS = [
+    "Write down what you already know, what you are trying to find out, and one different way you could approach it.",
+    "Ask four quick questions of every source: who wrote it, why, what evidence they give and when it was written.",
+    "Before you write or speak, ask who the audience is and what you want them to understand.",
+    "Give feedback that names one thing that worked and one specific thing to improve. When you receive feedback, listen to the end before you respond.",
+    "Break a big task into stages, give each stage its own date working backwards from the deadline, and leave a buffer."
+  ];
+  var OPTS = ["Most of the time", "Sometimes", "Not yet"];
+  // category index, statement, 1 if reverse scored
+  var Q = [
+    [0, "When I do not fully understand something, I ask questions or look for another way in.", 0],
+    [1, "I check who wrote something, and why, before I trust it.", 0],
+    [2, "I explain things in the same way whoever I am explaining them to.", 1],
+    [3, "In group work I do my fair share and keep my promises to the group.", 0],
+    [4, "I often leave work until close to the deadline.", 1],
+    [0, "When my first idea does not work, I tend to give up or wait to be told what to do.", 1],
+    [1, "After I have used a source, I often cannot find it again.", 1],
+    [2, "I listen carefully and check I have understood before I reply.", 0],
+    [3, "I find it hard to listen to feedback without getting defensive.", 1],
+    [4, "I look after my wellbeing, with sleep, breaks and asking for help when I need it.", 0],
+    [0, "I notice when a claim or an argument is not backed up by evidence.", 0],
+    [1, "I know how to find useful sources for a topic.", 0],
+    [2, "I avoid explaining my ideas out loud if I can.", 1],
+    [3, "I can disagree with others politely and still work well with them.", 0],
+    [4, "I often cannot find the notes or files I need.", 1]
+  ];
+  var W = [3, 2, 1];
+  var WR = [1, 2, 3];
+
+  var app = document.getElementById("app");
+  var params = (location.search || "") + (location.hash || "");
+  var viewOnly = /view=results/.test(params);
+
+  function load() { try { var r = localStorage.getItem(KEY); return r ? JSON.parse(r) : null; } catch (e) { return null; } }
+  function save(d) { try { localStorage.setItem(KEY, JSON.stringify(d)); return true; } catch (e) { return false; } }
+  function clear() { try { localStorage.removeItem(KEY); } catch (e) {} }
+  function el(t, c, h) { var e = document.createElement(t); if (c) e.className = c; if (h !== undefined) e.innerHTML = h; return e; }
+  function btn(text, cls, fn) { var b = el("button", "btn " + (cls || ""), text); b.type = "button"; b.addEventListener("click", fn); return b; }
+
+  var state = { i: 0, answers: [] };
+
+  function scores(ans) {
+    var s = [0, 0, 0, 0, 0];
+    for (var k = 0; k < Q.length; k++) { if (ans[k] !== null && ans[k] !== undefined) s[Q[k][0]] += (Q[k][2] ? WR : W)[ans[k]]; }
+    return s;
+  }
+
+  function showQuestion() {
+    var q = Q[state.i];
+    app.innerHTML = "";
+    app.appendChild(el("h1", "", "ATL self audit"));
+    app.appendChild(el("p", "muted", "Question " + (state.i + 1) + " of " + Q.length + ". There is no pass mark and no right answer. Choose the answer that is most true of you today, not the one you would like to be true."));
+    var bw = el("div", "bar-wrap"); var bf = el("div", "bar-fill"); bf.style.width = (state.i / Q.length * 100) + "%"; bw.appendChild(bf); app.appendChild(bw);
+    app.appendChild(el("span", "cat", CATS[q[0]]));
+    var s = el("p", "stmt", q[1]); s.id = "stmt"; app.appendChild(s);
+    var box = el("div", "opts"); box.setAttribute("role", "group"); box.setAttribute("aria-labelledby", "stmt");
+    var nav = el("div", "nav");
+    var next = btn(state.i === Q.length - 1 ? "See my results" : "Next question", "", function () {
+      if (state.i === Q.length - 1) { save({ v: 1, answers: state.answers, saved: new Date().toISOString() }); showResults(false); }
+      else { state.i++; showQuestion(); }
+    });
+    next.classList.add("hidden");
+    var back = btn("Back", "alt", function () { state.i--; showQuestion(); });
+    function pick(k) {
+      state.answers[state.i] = k;
+      [].forEach.call(box.children, function (b, n) { b.classList.toggle("picked", n === k); b.setAttribute("aria-pressed", n === k ? "true" : "false"); });
+      next.classList.remove("hidden");
+    }
+    OPTS.forEach(function (o, k) { var b = el("button", "", o); b.type = "button"; b.addEventListener("click", function () { pick(k); }); box.appendChild(b); });
+    app.appendChild(box);
+    if (state.i > 0) nav.appendChild(back);
+    nav.appendChild(next); app.appendChild(nav);
+    if (state.answers[state.i] !== undefined && state.answers[state.i] !== null) pick(state.answers[state.i]);
+  }
+
+  function showResults(fromSaved) {
+    var sc = scores(state.answers);
+    var hi = sc.indexOf(Math.max.apply(null, sc)), lo = sc.indexOf(Math.min.apply(null, sc));
+    var tie = Math.max.apply(null, sc) === Math.min.apply(null, sc);
+    app.innerHTML = "";
+    app.appendChild(el("h1", "", "Your ATL self audit results"));
+    app.appendChild(el("p", "muted", "Each bar shows your score for one skill area, out of 9. Your answers are saved in this browser. Download the PDF to keep a copy you can use in Assignment 1 and Module 8, on any device."));
+    CATS.forEach(function (c, n) {
+      var row = el("div", "row");
+      var tag = tie ? "" : (n === hi ? '<span class="tag top">Your strongest area</span>' : (n === lo ? '<span class="tag low">Your lowest area</span>' : ""));
+      var band = sc[n] >= 8 ? "a strength" : (sc[n] >= 5 ? "growing" : "an area to develop");
+      row.appendChild(el("div", "row-head", "<strong>" + c + "</strong><span class='score'>" + sc[n] + " out of 9, " + band + tag + "</span>"));
+      var tr = el("div", "track"); tr.setAttribute("role", "img"); tr.setAttribute("aria-label", c + ": " + sc[n] + " out of 9");
+      var f = el("div", "fill"); f.style.width = (sc[n] / 9 * 100) + "%"; tr.appendChild(f); row.appendChild(tr);
+      row.appendChild(el("p", "tip", "<strong>Try this:</strong> " + TIPS[n]));
+      app.appendChild(row);
+    });
+    app.appendChild(el("p", "note", "A low score is not a failing. It shows where a little practice will help most. The skills overlap, and that is a good thing."));
+    var det = el("div", "answers");
+    det.appendChild(el("h2", "", "Your answers"));
+    var ol = el("ol"); Q.forEach(function (q, k) { ol.appendChild(el("li", "", q[1] + " <strong>" + OPTS[state.answers[k]] + ".</strong>")); });
+    det.appendChild(ol); app.appendChild(det);
+    var nav = el("div", "nav");
+    nav.appendChild(btn("Download my results as a PDF", "", function () { downloadPdf(state.answers); }));
+    if (!viewOnly) nav.appendChild(btn("Retake the audit", "alt", function () { if (confirm("This clears your saved answers. Continue?")) { clear(); state = { i: 0, answers: [] }; showQuestion(); } }));
+    app.appendChild(nav);
+  }
+
+  function noAnswers() {
+    app.innerHTML = "";
+    app.appendChild(el("h1", "", "ATL self audit"));
+    app.appendChild(el("p", "", "No saved answers were found in this browser. Complete the audit in Module 2, lesson 2.5 first, using the same browser and device."));
+  }
+
+
+  function makePdf(ans) {
+    var PW = 595, PH = 842, M = 50, pages = [], cur, y;
+    var sc = scores(ans);
+    var hi = sc.indexOf(Math.max.apply(null, sc)), lo = sc.indexOf(Math.min.apply(null, sc));
+    var tie = Math.max.apply(null, sc) === Math.min.apply(null, sc);
+    function newPage() { cur = []; pages.push(cur); y = PH - M; }
+    function esc(t) { return String(t).replace(/[^\x20-\x7E]/g, "").replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)"); }
+    function text(t, x, yy, size, bold) { cur.push("0.12 0.16 0.2 rg BT /" + (bold ? "F2" : "F1") + " " + size + " Tf " + x + " " + yy + " Td (" + esc(t) + ") Tj ET"); }
+    function rect(x, yy, w, h, rgb, fill) { cur.push(rgb.join(" ") + (fill ? " rg " : " RG ") + x + " " + yy + " " + w + " " + h + " re " + (fill ? "f" : "S")); }
+    function ensure(h) { if (y - h < M) newPage(); }
+    function wrap(t, size, maxw) {
+      var words = String(t).split(" "), lines = [], line = "";
+      words.forEach(function (w) {
+        var test = line ? line + " " + w : w;
+        if (test.length * size * 0.5 > maxw && line) { lines.push(line); line = w; } else line = test;
+      });
+      if (line) lines.push(line);
+      return lines;
+    }
+    function para(t, size, bold, x, maxw, gapAfter) {
+      wrap(t, size, maxw).forEach(function (l) { ensure(size + 4); y -= size + 2; text(l, x, y, size, bold); });
+      y -= (gapAfter || 0);
+    }
+    newPage();
+    para("ATL self audit results", 20, true, M, PW - 2 * M, 4);
+    var d = new Date();
+    para("Runway to Diploma, Module 2. Completed " + d.getDate() + "/" + (d.getMonth() + 1) + "/" + d.getFullYear() + ".", 10, false, M, PW - 2 * M, 12);
+    para("Each bar shows your score for one skill area, out of 9. There is no pass mark. A low score shows where a little practice will help most.", 10, false, M, PW - 2 * M, 14);
+    CATS.forEach(function (c, n) {
+      var band = sc[n] >= 8 ? "a strength" : (sc[n] >= 5 ? "growing" : "an area to develop");
+      var extra = tie ? "" : (n === hi ? " (your strongest area)" : (n === lo ? " (your lowest area)" : ""));
+      ensure(70);
+      para(c + ": " + sc[n] + " out of 9, " + band + extra, 12, true, M, PW - 2 * M, 2);
+      y -= 14;
+      rect(M, y, PW - 2 * M, 12, [0.9, 0.91, 0.93], true);
+      rect(M, y, (PW - 2 * M) * sc[n] / 9, 12, [0.11, 0.31, 0.54], true);
+      y -= 4;
+      para("Try this: " + TIPS[n], 10, false, M, PW - 2 * M, 12);
+    });
+    ensure(40);
+    para("Your answers", 14, true, M, PW - 2 * M, 4);
+    Q.forEach(function (q, k) {
+      para((k + 1) + ". " + q[1] + " " + OPTS[ans[k]] + ".", 10, false, M, PW - 2 * M, 4);
+    });
+    var objs = [], n = pages.length, kids = [];
+    objs[1] = "<< /Type /Catalog /Pages 2 0 R >>";
+    objs[3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
+    objs[4] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>";
+    pages.forEach(function (p, i) {
+      var cid = 5 + 2 * i, pid = 6 + 2 * i, body = p.join("\n");
+      objs[cid] = "<< /Length " + body.length + " >>\nstream\n" + body + "\nendstream";
+      objs[pid] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + PW + " " + PH + "] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents " + cid + " 0 R >>";
+      kids.push(pid + " 0 R");
+    });
+    objs[2] = "<< /Type /Pages /Kids [" + kids.join(" ") + "] /Count " + n + " >>";
+    var out = "%PDF-1.4\n", offs = [];
+    for (var i = 1; i < objs.length; i++) { offs[i] = out.length; out += i + " 0 obj\n" + objs[i] + "\nendobj\n"; }
+    var xr = out.length;
+    out += "xref\n0 " + objs.length + "\n0000000000 65535 f \n";
+    for (i = 1; i < objs.length; i++) out += ("0000000000" + offs[i]).slice(-10) + " 00000 n \n";
+    out += "trailer\n<< /Size " + objs.length + " /Root 1 0 R >>\nstartxref\n" + xr + "\n%%EOF";
+    return out;
+  }
+  window.atlMakePdf = makePdf;
+
+  function downloadPdf(ans) {
+    var data = makePdf(ans), bytes = new Uint8Array(data.length);
+    for (var i = 0; i < data.length; i++) bytes[i] = data.charCodeAt(i) & 255;
+    var blob = new Blob([bytes], { type: "application/pdf" }), url = URL.createObjectURL(blob);
+    var a = document.createElement("a"); a.href = url; a.download = "ATL-self-audit-results.pdf";
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+  }
+
+  var saved = load();
+  if (saved && saved.answers && saved.answers.length === Q.length) { state.answers = saved.answers; showResults(true); }
+  else if (viewOnly) noAnswers();
+  else showQuestion();
+})();
+</script>
+</body>
+</html>
