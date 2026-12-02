@@ -15,11 +15,13 @@
   .bar-wrap { background:#e5e9ee; border-radius:6px; height:10px; margin:8px 0 16px; overflow:hidden; }
   .bar-fill { background:var(--accent); height:100%; width:0; transition:width .2s; }
   .cat { display:inline-block; background:var(--soft); color:var(--accent-dark); border-radius:12px; padding:2px 10px; font-size:.85rem; font-weight:bold; margin-bottom:8px; }
-  .stmt { font-size:1.1rem; margin-bottom:12px; }
-  .opts button { display:block; width:100%; text-align:left; margin:0 0 8px; padding:12px 14px; font-size:1rem; border:2px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); cursor:pointer; }
+  .qset { border:0; padding:0; margin:0 0 30px; }
+  .stmt { font-size:1.1rem; margin:0 0 10px; padding:0; font-weight:bold; }
+  .opts { display:flex; gap:8px; flex-wrap:wrap; }
+  .opts button { flex:1 1 120px; text-align:center; padding:16px 10px; font-size:1.05rem; border:2px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); cursor:pointer; }
   .opts button:hover, .opts button:focus { border-color:var(--accent); outline:none; }
   .opts button.picked { border-color:var(--accent); background:var(--soft); font-weight:bold; }
-  .opts button[disabled] { cursor:default; }
+  .btn[disabled] { opacity:.45; cursor:not-allowed; }
   .comment { margin:12px 0; padding:10px 14px; border-left:5px solid var(--accent); background:var(--soft); }
   .nav { margin-top:12px; display:flex; gap:10px; flex-wrap:wrap; }
   .btn { padding:10px 18px; font-size:1rem; border-radius:8px; border:2px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer; }
@@ -87,7 +89,8 @@
   function el(t, c, h) { var e = document.createElement(t); if (c) e.className = c; if (h !== undefined) e.innerHTML = h; return e; }
   function btn(text, cls, fn) { var b = el("button", "btn " + (cls || ""), text); b.type = "button"; b.addEventListener("click", fn); return b; }
 
-  var state = { i: 0, answers: [] };
+  var state = { p: 0, answers: [] };
+  var PAGES = [0, 1, 2, 3, 4].map(function (c) { var r = []; Q.forEach(function (q, k) { if (q[0] === c) r.push(k); }); return r; });
 
   function scores(ans) {
     var s = [0, 0, 0, 0, 0];
@@ -95,32 +98,38 @@
     return s;
   }
 
-  function showQuestion() {
-    var q = Q[state.i];
+  function answered(k) { return state.answers[k] !== undefined && state.answers[k] !== null; }
+  function showPage() {
+    var last = state.p === PAGES.length - 1;
     app.innerHTML = "";
     app.appendChild(el("h1", "", "ATL self audit"));
-    app.appendChild(el("p", "muted", "Question " + (state.i + 1) + " of " + Q.length + ". There is no pass mark and no right answer. Choose the answer that is most true of you today, not the one you would like to be true."));
-    var bw = el("div", "bar-wrap"); var bf = el("div", "bar-fill"); bf.style.width = (state.i / Q.length * 100) + "%"; bw.appendChild(bf); app.appendChild(bw);
-    app.appendChild(el("span", "cat", CATS[q[0]]));
-    var s = el("p", "stmt", q[1]); s.id = "stmt"; app.appendChild(s);
-    var box = el("div", "opts"); box.setAttribute("role", "group"); box.setAttribute("aria-labelledby", "stmt");
-    var nav = el("div", "nav");
-    var next = btn(state.i === Q.length - 1 ? "See my results" : "Next question", "", function () {
-      if (state.i === Q.length - 1) { save({ v: 1, answers: state.answers, saved: new Date().toISOString() }); showResults(false); }
-      else { state.i++; showQuestion(); }
+    app.appendChild(el("p", "muted", "Part " + (state.p + 1) + " of " + PAGES.length + ". There is no pass mark and no right answer. Choose the answer that is most true of you today, not the one you would like to be true."));
+    var bw = el("div", "bar-wrap"); var bf = el("div", "bar-fill"); bf.style.width = (state.p / PAGES.length * 100) + "%"; bw.appendChild(bf); app.appendChild(bw);
+    app.appendChild(el("span", "cat", CATS[state.p]));
+    var nav = el("div", "nav"), hint = el("p", "note", "Answer all three statements to continue.");
+    var next = btn(last ? "See my results" : "Next", "", function () {
+      if (last) { save({ v: 1, answers: state.answers, saved: new Date().toISOString() }); showResults(false); }
+      else { state.p++; showPage(); }
+      try { window.scrollTo(0, 0); } catch (e) {}
     });
-    next.classList.add("hidden");
-    var back = btn("Back", "alt", function () { state.i--; showQuestion(); });
-    function pick(k) {
-      state.answers[state.i] = k;
-      [].forEach.call(box.children, function (b, n) { b.classList.toggle("picked", n === k); b.setAttribute("aria-pressed", n === k ? "true" : "false"); });
-      next.classList.remove("hidden");
-    }
-    OPTS.forEach(function (o, k) { var b = el("button", "", o); b.type = "button"; b.addEventListener("click", function () { pick(k); }); box.appendChild(b); });
-    app.appendChild(box);
-    if (state.i > 0) nav.appendChild(back);
-    nav.appendChild(next); app.appendChild(nav);
-    if (state.answers[state.i] !== undefined && state.answers[state.i] !== null) pick(state.answers[state.i]);
+    function update() { var done = PAGES[state.p].every(answered); next.disabled = !done; hint.classList.toggle("hidden", done); }
+    PAGES[state.p].forEach(function (k) {
+      var fs = el("fieldset", "qset"), lg = el("legend", "stmt", Q[k][1]), box = el("div", "opts");
+      fs.appendChild(lg);
+      OPTS.forEach(function (o, v) {
+        var b = el("button", state.answers[k] === v ? "picked" : "", o); b.type = "button"; b.setAttribute("aria-pressed", state.answers[k] === v ? "true" : "false");
+        b.addEventListener("click", function () {
+          state.answers[k] = v;
+          [].forEach.call(box.children, function (x, i) { x.classList.toggle("picked", i === v); x.setAttribute("aria-pressed", i === v ? "true" : "false"); });
+          update();
+        });
+        box.appendChild(b);
+      });
+      fs.appendChild(box); app.appendChild(fs);
+    });
+    if (state.p > 0) nav.appendChild(btn("Back", "alt", function () { state.p--; showPage(); }));
+    nav.appendChild(next); app.appendChild(nav); app.appendChild(hint);
+    update();
   }
 
   function showResults(fromSaved) {
@@ -141,13 +150,13 @@
       app.appendChild(row);
     });
     app.appendChild(el("p", "note", "A low score is not a failing. It shows where a little practice will help most. The skills overlap, and that is a good thing."));
-    var det = el("div", "answers");
-    det.appendChild(el("h2", "", "Your answers"));
+    var det = el("details", "answers");
+    det.appendChild(el("summary", "", "<strong>Show my answers</strong>"));
     var ol = el("ol"); Q.forEach(function (q, k) { ol.appendChild(el("li", "", q[1] + " <strong>" + OPTS[state.answers[k]] + ".</strong>")); });
     det.appendChild(ol); app.appendChild(det);
     var nav = el("div", "nav");
     nav.appendChild(btn("Download my results as a PDF", "", function () { downloadPdf(state.answers); }));
-    if (!viewOnly) nav.appendChild(btn("Retake the audit", "alt", function () { if (confirm("This clears your saved answers. Continue?")) { clear(); state = { i: 0, answers: [] }; showQuestion(); } }));
+    if (!viewOnly) nav.appendChild(btn("Retake the audit", "alt", function () { if (confirm("This clears your saved answers. Continue?")) { clear(); state = { p: 0, answers: [] }; showPage(); } }));
     app.appendChild(nav);
   }
 
@@ -235,7 +244,7 @@
   var saved = load();
   if (saved && saved.answers && saved.answers.length === Q.length) { state.answers = saved.answers; showResults(true); }
   else if (viewOnly) noAnswers();
-  else showQuestion();
+  else showPage();
 })();
 </script>
 </body>
